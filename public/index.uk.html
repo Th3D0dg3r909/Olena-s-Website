@@ -46,14 +46,26 @@
 <h2>Процедури</h2><p>Ознайомтеся з процедурами, цінами та тривалістю.</p>
 <div class="cards" id="services"></div>
 </section>
-<section id="afspraak" class="booking-section"><div><h2>Записатися на процедуру</h2><p>Виберіть процедуру й надішліть Олені повідомлення у WhatsApp із бажаним днем і часом. Олена особисто підтвердить запис або запропонує інший час. Запис вважається остаточним лише після її підтвердження.</p></div><div class="booking-panel">
+<section id="afspraak" class="booking-section"><div><h2>Записатися на процедуру</h2><p>Деякі процедури можна забронювати тут онлайн. На інші надсилайте запит у WhatsApp; вони остаточні лише після особистого підтвердження Олени. Виберіть процедуру, щоб побачити, як записатися.</p></div><div class="booking-panel">
 <div id="request" class="request-panel">
 <label>Процедура<select id="request-service" name="service"></select></label>
+<div id="whatsapp-request" class="request-panel">
 <a class="button whatsapp-request" id="request-link" href="https://wa.me/31647238444" target="_blank" rel="noopener noreferrer">Надіслати запит на запис у WhatsApp</a>
 <p class="response-time">Я відповідаю на повідомлення з 09:00 до 21:00, зазвичай протягом 4 годин.</p>
 <p class="request-note">WhatsApp відкриється з готовим повідомленням, яке можна змінити. Нічого не буде надіслано, доки ви самі не відправите повідомлення, і час не резервується, доки Олена не підтвердить запис. Повідомлення не потрапляє до календаря сайту автоматично. Ознайомтеся з <a href="/privacy?lang=uk">політикою конфіденційності</a>.</p>
 <p class="request-call">Бажаєте зателефонувати? Телефонуйте або пишіть Олені у WhatsApp: <a href="tel:+31647238444">06 47238444</a></p>
-</div><p id="status" role="status"></p></div>
+</div>
+<form id="online-booking" class="request-panel" hidden>
+<p class="booking-intro">Цю процедуру можна забронювати онлайн. Виберіть дату й час — запис буде підтверджено одразу.</p>
+<label>Дата<select name="day" required></select></label>
+<label>Час (за місцевим часом Нідерландів)<select name="time" required></select></label>
+<label>Ім’я<input name="name" autocomplete="name" maxlength="100" required></label>
+<label>Номер телефону<input name="phone" type="tel" inputmode="tel" autocomplete="tel" maxlength="30" required></label>
+<label class="form-trap" aria-hidden="true">Website<input name="website" tabindex="-1" autocomplete="off"></label>
+<p class="request-note">Ваше ім’я та номер телефону використовуються лише для запису. Ознайомтеся з <a href="/privacy?lang=uk">політикою конфіденційності</a>.</p>
+<button type="submit" disabled>Забронювати</button>
+</form>
+</div><p id="status" role="status" aria-live="polite"></p></div>
 </section>
 <section id="reviews" aria-labelledby="reviews-title"><h2 id="reviews-title">Відгуки клієнтів</h2><p id="reviews-status" role="status"></p><div id="google-reviews"></div><p class="review-attribution">Google Maps · <a href="https://support.google.com/contributionpolicy/answer/7400114">Правила відгуків</a> · <a href="https://maps.google.com/help/terms_maps/">Умови Google Maps</a> · <a href="https://policies.google.com/privacy">Політика конфіденційності Google</a></p></section>
 <section id="contact" aria-labelledby="contact-title">

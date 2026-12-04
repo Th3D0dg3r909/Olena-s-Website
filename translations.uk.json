@@ -46,9 +46,14 @@
   "Gebruikersnaam of wachtwoord is onjuist.": "Неправильне ім’я користувача або пароль.",
   "Je sessie is verlopen. Log opnieuw in.": "Ваш сеанс завершився. Увійдіть ще раз.",
   "Dit verzoek is geweigerd omdat het niet van deze website komt.": "Цей запит відхилено, бо він надійшов не з цього сайту.",
-  "Online boeken is vervangen door een afspraakaanvraag via WhatsApp. Olena bevestigt elke afspraak persoonlijk.": "Онлайн-запис замінено запитом через WhatsApp. Олена особисто підтверджує кожен запис.",
   "Onjuiste toegangscode.": "Неправильний код доступу.",
   "Te veel pogingen. Probeer het over 15 minuten opnieuw.": "Забагато спроб. Спробуйте ще раз через 15 хвилин.",
   "Er is geen toegangscode ingesteld.": "Код доступу не налаштовано.",
-  "De website gaat binnenkort open.": "Сайт незабаром запрацює."
+  "De website gaat binnenkort open.": "Сайт незабаром запрацює.",
+  "Deze behandeling vraag je aan via WhatsApp.": "На цю процедуру потрібно надіслати запит через WhatsApp.",
+  "Onbekende behandeling.": "Невідома процедура.",
+  "Controleer de behandelduur (5–240 minuten), de voorbereidingstijd (0–120 minuten) en de boekingsmethode.": "Перевірте тривалість процедури (5–240 хвилин), час на підготовку (0–120 хвилин) і спосіб запису.",
+  "Behandeling en voorbereiding passen niet binnen een werkdag.": "Процедура разом із підготовкою не вміщується в робочий день.",
+  "Je hebt al meerdere afspraken geboekt. Bel of stuur Olena een WhatsApp voor een extra afspraak.": "Ви вже записалися на кілька процедур. Щоб додати ще один запис, зателефонуйте Олені або напишіть у WhatsApp.",
+  "Met dit telefoonnummer staan al twee afspraken gepland. Bel of stuur Olena een WhatsApp voor een extra afspraak.": "На цей номер телефону вже є два записи. Щоб додати ще один, зателефонуйте Олені або напишіть у WhatsApp."
 }

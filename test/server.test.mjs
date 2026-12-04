@@ -6,7 +6,7 @@ import { startServer, temporaryDatabase, json, nextWorkingDay } from './helpers.
 const PASSWORD = 'synthetic test password 42';
 const ADMIN_ENDPOINTS = [
   ['GET', '/api/admin/bookings'], ['POST', '/api/admin/bookings'], ['PATCH', '/api/admin/bookings'], ['DELETE', '/api/admin/bookings'],
-  ['GET', '/api/admin/planning'], ['PATCH', '/api/admin/planning'], ['GET', '/api/admin/buffers'], ['PATCH', '/api/admin/buffers'],
+  ['GET', '/api/admin/planning'], ['PATCH', '/api/admin/planning'], ['GET', '/api/admin/treatments'], ['PATCH', '/api/admin/treatments'],
   ['GET', '/api/admin/availability?service=treatment-1&day=2030-01-01'],
 ];
 
@@ -111,16 +111,19 @@ describe('with a valid admin password', () => {
     assert.equal(response.status, 403);
   });
 
-  test('Olena adds confirmed appointments with duration, cleanup time and no overlap', async () => {
-    // treatment-1 lasts 90 minutes plus 15 minutes cleanup; the existing appointment occupies 10:00–11:45.
+  test('Olena adds confirmed appointments with duration, preparation time and no overlap', async () => {
+    // The existing appointment keeps its own reservation, 90 + 15 minutes: 10:00–11:45. treatment-1 now lasts
+    // 90 minutes plus 30 minutes preparation (approved table).
     const add = (time, name, service = 'treatment-1') => admin('/api/admin/bookings?lang=en', { method: 'POST', body: JSON.stringify({ service, day, time, name, phone: '0600000002' }) });
     assert.equal((await add('11:30', 'Synthetic Overlap')).status, 409, 'overlaps the existing appointment');
-    assert.equal((await add('11:45', 'Synthetic Second')).status, 201, 'starts right after treatment and cleanup');
-    assert.equal((await add('13:15', 'Synthetic Third')).status, 409, '11:45 + 90 + 15 ends at 13:30');
-    assert.equal((await add('13:30', 'Synthetic Third')).status, 201);
+    assert.equal((await add('11:45', 'Synthetic Second')).status, 201, 'starts right after the existing reservation');
+    assert.equal((await add('13:30', 'Synthetic Third')).status, 409, '11:45 + 90 + 30 ends at 13:45');
+    assert.equal((await add('13:45', 'Synthetic Third')).status, 201);
     assert.equal((await add('19:30', 'Synthetic Late')).status, 409, 'must start by 19:00 and end by 21:00');
     const times = await (await admin('/api/admin/availability?service=treatment-1&day=' + day)).json();
-    assert.ok(!times.includes('12:00') && times.includes('15:15'));
+    assert.ok(!times.includes('12:00') && times.includes('15:45'));
+    const added = (await (await admin('/api/admin/bookings')).json()).find(booking => booking.name === 'Synthetic Second');
+    assert.deepEqual([added.duration, added.buffer, added.source], [90, 30, 'manual']);
   });
 
   test('availability can be blocked and released', async () => {
@@ -133,20 +136,25 @@ describe('with a valid admin password', () => {
     assert.ok(!planning.blocked.some(slot => slot.day === day && slot.time === '17:00'));
   });
 
-  test('cleanup time can be changed per treatment', async () => {
-    assert.equal((await admin('/api/admin/buffers', { method: 'PATCH', body: JSON.stringify({ id: 'treatment-2', buffer: 20 }) })).status, 200);
-    const buffers = await (await admin('/api/admin/buffers')).json();
-    assert.equal(buffers.find(item => item.id === 'treatment-2').buffer, 20);
+  test('treatment settings can be changed per treatment, and a reviewed treatment loses its review mark', async () => {
+    let settings = await (await admin('/api/admin/treatments')).json();
+    assert.equal(settings.find(item => item.id === 'treatment-25').needsReview, true, '35 minutes is not in the approved table');
+    const save = body => admin('/api/admin/treatments?lang=en', { method: 'PATCH', body: JSON.stringify({ id: 'treatment-25', ...body }) });
+    assert.equal((await save({ duration: 35, preparation: 20, method: 'whatsapp' })).status, 200);
+    settings = await (await admin('/api/admin/treatments')).json();
+    assert.deepEqual(settings.find(item => item.id === 'treatment-25'), { id: 'treatment-25', name: 'Wenkbrauwen Epileren & Verven', duration: 35, preparation: 20, method: 'whatsapp', needsReview: false });
+    for (const invalid of [{ duration: 0, preparation: 0, method: 'online' }, { duration: 35, preparation: -5, method: 'online' }, { duration: 35, preparation: 0, method: 'email' }, { duration: '35', preparation: 0, method: 'online' }]) {
+      assert.equal((await save(invalid)).status, 400, JSON.stringify(invalid));
+    }
   });
 
-  test('the old public booking endpoint cannot create appointments', async () => {
+  test('WhatsApp-only treatments cannot be booked through the public booking endpoint', async () => {
     const count = () => admin('/api/admin/bookings').then(response => response.json()).then(list => list.length);
     const before = await count();
-    for (const method of ['POST', 'PUT', 'PATCH']) {
-      const response = await fetch(server.url + '/api/bookings?lang=en', { method, headers: json, body: JSON.stringify({ service: 'treatment-1', day, time: '15:15', name: 'Synthetic Bypass', phone: '0600000003' }) });
-      assert.equal(response.status, 410);
-      assert.match((await response.json()).error, /WhatsApp/);
-    }
+    const response = await fetch(server.url + '/api/bookings?lang=en', { method: 'POST', headers: json, body: JSON.stringify({ service: 'treatment-24', day, time: '15:15', name: 'Synthetic Bypass', phone: '0600000003' }) });
+    assert.equal(response.status, 403);
+    assert.equal((await response.json()).error, 'Please request this treatment via WhatsApp.');
+    for (const method of ['PUT', 'PATCH', 'DELETE']) assert.equal((await fetch(server.url + '/api/bookings', { method, headers: json, body: '{}' })).status, 404);
     assert.equal(await count(), before);
   });
 

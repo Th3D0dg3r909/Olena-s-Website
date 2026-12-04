@@ -12,11 +12,12 @@
 <h1>Calendar</h1><p class="calendar-subtitle">Manage appointments and studio availability.</p>
 
 <!--PLANNER_HELP-->
-<details class="planner-help">
-<summary>Cleanup time per treatment</summary>
-<p>Cleanup time is reserved after each new appointment. Changes apply to new bookings. Existing appointments keep their reserved time.</p>
-<p id="buffer-status" role="status"></p>
-<div id="buffer-settings"></div>
+<details id="treatment-settings-panel" class="planner-help">
+<summary>Treatment settings</summary>
+<p>Set for each treatment how long it takes, how much preparation time is reserved directly after it and how clients book it. Changes apply to new appointments. Existing appointments keep their reserved time.</p>
+<p id="treatment-review" class="login-notice" hidden>Some treatments have a duration that is not in the approved booking table. Until you save their settings, clients request them via WhatsApp and the earlier preparation time is used.</p>
+<p id="treatment-status" role="status"></p>
+<div id="treatment-settings"></div>
 </details>
 <details id="manual-appointment" class="planner-help">
 <summary>Add appointment</summary>
@@ -27,6 +28,7 @@
 <label>Start time<select name="time" required></select></label>
 <label>Client name<input name="name" autocomplete="name" maxlength="100" required></label>
 <label>Phone number<input name="phone" type="tel" inputmode="tel" autocomplete="tel" maxlength="30" required></label>
+<p id="manual-reservation" class="manual-reservation"></p>
 <button type="submit" disabled>Save appointment</button>
 </form>
 <p id="manual-status" role="status"></p>
@@ -40,7 +42,7 @@
 <select id="calendar-view" aria-label="Calendar view"><option value="week">Week</option><option value="day">Day</option></select><input id="planning-day" type="date" aria-label="Choose a date" required>
 </div>
 </div>
-<div class="calendar-legend" aria-label="Appointment statuses"><span class="planner-badge pending">Pending</span><span class="planner-badge confirmed">Confirmed</span><span class="planner-badge blocked">Blocked</span></div>
+<div class="calendar-legend" aria-label="Appointment statuses"><span class="planner-badge pending">Pending</span><span class="planner-badge confirmed">Confirmed</span><span class="planner-badge blocked">Blocked</span><span class="planner-badge source-online">Online booking</span><span class="planner-badge source-manual">Entered manually</span><span class="planner-badge preparation">Preparation time</span></div>
 <div class="calendar-layout">
 <section class="calendar-panel" aria-label="Appointment calendar"><div class="calendar-scroll"><div id="calendar"></div></div></section>
 <aside class="day-sidebar">
@@ -53,7 +55,7 @@
 </section>
 <section aria-labelledby="bookings-title">
 <h2 id="bookings-title">Appointments</h2>
-<p>Clients request appointments via WhatsApp. Add each appointment here after you have confirmed it.</p>
+<p>Online bookings appear here automatically. Add appointments that clients requested via WhatsApp yourself after you have confirmed them.</p>
 <p id="status" role="status"></p>
 <div id="bookings"></div>
 </section>

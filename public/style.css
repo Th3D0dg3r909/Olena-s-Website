@@ -82,6 +82,11 @@ article button { margin-top: .8rem; }
 .booking-section > div:first-child p { max-width: 38ch; }
 .booking-panel { background: var(--surface); padding: clamp(1.25rem, 3vw, 2rem); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); }
 .request-panel { display: grid; gap: 1rem; }
+.request-panel[hidden] { display: none; }
+#online-booking { max-width: none; }
+#online-booking button { width: 100%; }
+.booking-intro { font-weight: 500; }
+.form-trap { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
 .request-panel .whatsapp-request { width: 100%; text-align: center; }
 .request-panel p { margin: 0; }
 .request-note, .request-call { font-size: .875rem; color: var(--muted); }
@@ -172,6 +177,24 @@ article button { margin-top: .8rem; }
 .calendar-event.confirmed:hover { background: #d4e5cc; }
 .calendar-event.pending:hover { background: #f5e4b5; }
 .calendar-event.blocked:hover { background: #dedbd3; }
+/* Preparation time after a treatment: part of the reserved period, drawn hatched below the treatment. */
+.calendar-prep { position: absolute; left: 3px; right: 3px; border-radius: 0 0 .4rem .4rem; border-left: 3px dashed #618654; background: repeating-linear-gradient(135deg, #eef3ea 0 6px, #dfe8d8 6px 12px); pointer-events: none; }
+.calendar-event.source-online { box-shadow: inset 0 0 0 2px #795132; }
+.calendar-event.source-online::after { content: '●'; float: right; color: #795132; font-size: .7rem; }
+.planner-badge.source-online { background: #f3e5d8; color: #5b3a22; box-shadow: inset 0 0 0 1px #795132; }
+.planner-badge.source-manual { background: #ecebf3; color: #3d3a5a; }
+.planner-badge.preparation { background: repeating-linear-gradient(135deg, #eef3ea 0 6px, #dfe8d8 6px 12px); color: #29422c; }
+.booking-reservation, .manual-reservation { font-size: .875rem; color: var(--muted); }
+.manual-reservation:empty { display: none; }
+.reschedule-form { display: grid; gap: .6rem; margin-top: .75rem; padding-top: .75rem; border-top: 1px solid var(--line); }
+.reschedule-form button { width: 100%; }
+.secondary-action, .reschedule-booking { background: transparent; color: var(--ink); border-color: var(--line); }
+.secondary-action:not(:disabled):hover, .reschedule-booking:not(:disabled):hover { background: #f7e7dc; }
+#treatment-settings { display: grid; gap: .75rem; margin-bottom: 1rem; }
+.treatment-setting { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) auto; gap: .5rem .75rem; align-items: end; max-width: none; padding: .75rem; border: 1px solid var(--line); border-radius: .75rem; }
+.treatment-setting h3 { grid-column: 1 / -1; margin: 0; font-size: 1.05rem; }
+.treatment-setting.needs-review { border-color: #d9b45f; background: #fdf6e4; }
+@media (max-width: 48rem) { .treatment-setting { grid-template-columns: minmax(0, 1fr); } .treatment-setting button { width: 100%; } }
 .day-sidebar { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 1.25rem; box-shadow: var(--shadow); }
 .day-sidebar .planner-grid { display: block; }
 .day-sidebar .planner-grid section { border: 0; padding: 1rem 0; background: transparent; border-radius: 0; }
