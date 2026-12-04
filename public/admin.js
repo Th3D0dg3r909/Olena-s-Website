@@ -62,6 +62,16 @@ function shiftDay(day, amount) {
 function timeMinutes(time) {
   return Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
 }
+const clock = total => String(Math.floor(total / 60)).padStart(2, '0') + ':' + String(total % 60).padStart(2, '0');
+const sourceLabels = { online: t('Online booking'), manual: t('Entered manually') };
+// "Treatment 10:00–11:30 (90 min) · Preparation 11:30–12:00 (30 min)": the whole reserved period of an appointment.
+function reservationText(booking) {
+  const start = timeMinutes(booking.time);
+  const end = start + booking.duration;
+  const preparation = booking.buffer || 0;
+  return t('Treatment') + ' ' + booking.time + '–' + clock(end) + ' (' + booking.duration + t(' min') + ') · ' +
+    (preparation ? t('Preparation') + ' ' + clock(end) + '–' + clock(end + preparation) + ' (' + preparation + t(' min') + ')' : t('No preparation time'));
+}
 function selectDay(day) {
   date.value = day;
   date.dispatchEvent(new Event('change'));
@@ -124,13 +134,17 @@ function renderCalendar() {
     ];
     for (const entry of entries) {
       const offset = timeMinutes(entry.time) - 600;
-      const duration = Math.min(entry.duration + (entry.buffer || 0), 660 - offset);
-      if (offset < 0 || duration <= 0) continue;
+      if (offset < 0 || offset >= 660) continue;
+      // The treatment and the preparation time after it are drawn as two blocks, together the reserved period.
+      const treatment = Math.min(entry.duration, 660 - offset);
+      const preparation = Math.min(entry.buffer || 0, 660 - offset - treatment);
+      const source = entry.status !== 'blocked' && sourceLabels[entry.source] ? entry.source : '';
       const event = document.createElement('button');
       event.type = 'button';
-      event.className = 'calendar-event ' + entry.status + ' start-' + offset + ' duration-' + duration;
+      event.className = 'calendar-event ' + entry.status + (source ? ' source-' + source : '') + ' start-' + offset + ' duration-' + treatment;
       event.textContent = entry.time + ' · ' + entry.name;
-      event.title = [entry.name, entry.service, entry.duration + t(" min") + ' + ' + (entry.buffer || 0) + t(" min") + ' ' + t('cleanup'), labels[entry.status] || t("Blocked")].filter(Boolean).join(' · ');
+      event.title = entry.status === 'blocked' ? t("Blocked") + ' · ' + entry.time + '–' + clock(timeMinutes(entry.time) + 60)
+        : [entry.name, entry.service, reservationText(entry), sourceLabels[source], labels[entry.status]].filter(Boolean).join(' · ');
       event.setAttribute('aria-label', event.title);
       event.addEventListener('click', () => {
         selectDay(day);
@@ -140,6 +154,13 @@ function renderCalendar() {
         target?.focus();
       });
       timeline.append(event);
+      if (preparation > 0) {
+        const prep = document.createElement('div');
+        prep.className = 'calendar-prep start-' + (offset + treatment) + ' duration-' + preparation;
+        prep.title = t('Preparation time') + ' · ' + clock(600 + offset + treatment) + '–' + clock(600 + offset + treatment + preparation);
+        prep.setAttribute('aria-hidden', 'true');
+        timeline.append(prep);
+      }
     }
     column.append(header, timeline);
     calendar.append(column);
@@ -198,13 +219,23 @@ function render() {
     const details = document.createElement('p');
     const contact = document.createElement('a');
     heading.textContent = booking.service;
-    details.textContent = [booking.time, booking.duration + t(" min") + ' + ' + (booking.buffer || 0) + t(" min") + ' ' + t('cleanup'), booking.name].join(' · ');
+    details.textContent = booking.name;
+    const reservation = document.createElement('p');
+    reservation.className = 'booking-reservation';
+    reservation.textContent = reservationText(booking);
     const badge = document.createElement('span');
     badge.className = 'planner-badge ' + booking.status;
     badge.textContent = labels[booking.status];
     contact.textContent = booking.phone || booking.email || '';
     contact.href = booking.phone ? 'tel:' + booking.phone.replace(/[^+0-9]/g, '') : 'mailto:' + encodeURIComponent(booking.email || '');
-    card.append(badge, heading, details);
+    card.append(badge);
+    if (sourceLabels[booking.source]) {
+      const origin = document.createElement('span');
+      origin.className = 'planner-badge source-' + booking.source;
+      origin.textContent = sourceLabels[booking.source];
+      card.append(' ', origin);
+    }
+    card.append(heading, details, reservation);
     if (contact.textContent) card.append(contact);
     if (['pending', 'confirmed'].includes(booking.status)) {
       const actions = document.createElement('div');
@@ -224,6 +255,14 @@ function render() {
           }
         });
         actions.append(button);
+      }
+      if (booking.status === 'confirmed') {
+        const move = document.createElement('button');
+        move.type = 'button';
+        move.className = 'reschedule-booking';
+        move.textContent = t('Reschedule');
+        move.addEventListener('click', () => openReschedule(card, booking, move));
+        actions.append(move);
       }
       card.append(actions);
     }
@@ -251,6 +290,72 @@ function render() {
     return card;
   }));
   if (!dailyBookings.length) list.textContent = t("No requests or appointments on this date.");
+}
+// Moving an appointment keeps its treatment and preparation time; only free start times are offered.
+function openReschedule(card, booking, trigger) {
+  if (card.querySelector('.reschedule-form')) return;
+  trigger.disabled = true;
+  const form = document.createElement('form');
+  form.className = 'reschedule-form';
+  const dayLabel = document.createElement('label');
+  dayLabel.textContent = t('New date');
+  const dayInput = document.createElement('input');
+  dayInput.type = 'date';
+  dayInput.required = true;
+  dayInput.min = planning.today;
+  dayInput.value = booking.day;
+  dayLabel.append(dayInput);
+  const timeLabel = document.createElement('label');
+  timeLabel.textContent = t('New start time');
+  const timeSelect = document.createElement('select');
+  timeSelect.required = true;
+  timeLabel.append(timeSelect);
+  const message = document.createElement('p');
+  message.setAttribute('role', 'status');
+  const save = document.createElement('button');
+  save.type = 'submit';
+  save.textContent = t('Save new time');
+  save.disabled = true;
+  const cancel = document.createElement('button');
+  cancel.type = 'button';
+  cancel.className = 'secondary-action';
+  cancel.textContent = t('Keep current time');
+  const close = () => { form.remove(); trigger.disabled = false; trigger.focus(); };
+  cancel.addEventListener('click', close);
+  async function refresh() {
+    timeSelect.replaceChildren();
+    save.disabled = true;
+    message.textContent = t('Loading available times…');
+    try {
+      const response = await fetch('/api/admin/availability?lang=' + language + '&booking=' + encodeURIComponent(booking.id) + '&day=' + encodeURIComponent(dayInput.value));
+      if (response.status === 401) return checked(response);
+      if (!response.ok) throw new Error(t('Could not load available times.'));
+      const times = await response.json();
+      timeSelect.replaceChildren(...times.map(time => new Option(time, time, false, dayInput.value === booking.day && time === booking.time)));
+      message.textContent = times.length ? '' : t('No available times for this date and treatment.');
+      save.disabled = !times.length;
+    } catch (error) {
+      message.textContent = error.message;
+    }
+  }
+  dayInput.addEventListener('change', refresh);
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    save.disabled = true;
+    try {
+      await request('PATCH', { id: booking.id, day: dayInput.value, time: timeSelect.value });
+      date.value = dayInput.value;
+      status.textContent = t('Appointment rescheduled.');
+      await load();
+    } catch (error) {
+      message.textContent = error.message;
+      save.disabled = false;
+    }
+  });
+  form.append(dayLabel, timeLabel, save, cancel, message);
+  card.append(form);
+  refresh();
+  dayInput.focus();
 }
 const dayFormat = new Intl.DateTimeFormat(locale, { dateStyle: 'full', timeZone: 'UTC' });
 for (const button of document.querySelectorAll('[data-step]')) {
@@ -331,39 +436,64 @@ manualForm.addEventListener('submit', async event => {
     manualSave.disabled = !manualForm.elements.time.value;
   }
 });
-async function loadBuffers() {
-  const services = await request('GET', undefined, 'buffers');
+// Treatment settings: duration, preparation time after the treatment and booking method, per treatment.
+let treatmentSettings = [];
+const manualReservation = document.querySelector('#manual-reservation');
+function describeManualReservation() {
+  const selected = treatmentSettings.find(item => item.id === manualForm.elements.service.value);
+  manualReservation.textContent = selected
+    ? t('Reserved: {treatment} min treatment + {preparation} min preparation = {total} min')
+      .replace('{treatment}', selected.duration).replace('{preparation}', selected.preparation).replace('{total}', selected.duration + selected.preparation)
+    : '';
+}
+manualForm.elements.service.addEventListener('change', describeManualReservation);
+async function loadTreatments() {
+  treatmentSettings = await request('GET', undefined, 'treatments');
   const previousService = manualForm.elements.service.value;
-  manualForm.elements.service.replaceChildren(...services.map(service => new Option(
-    service.name + ' · ' + service.duration + t(' min') + ' + ' + service.buffer + t(' min') + ' ' + t('cleanup'), service.id
+  manualForm.elements.service.replaceChildren(...treatmentSettings.map(service => new Option(
+    service.name + ' · ' + t('{treatment} min + {preparation} min preparation').replace('{treatment}', service.duration).replace('{preparation}', service.preparation), service.id
   )));
   if (previousService) manualForm.elements.service.value = previousService;
+  describeManualReservation();
   if (manualPanel.open) await refreshManualAvailability();
-  const container = document.querySelector('#buffer-settings');
+  document.querySelector('#treatment-review').hidden = !treatmentSettings.some(service => service.needsReview);
+  const container = document.querySelector('#treatment-settings');
   container.replaceChildren();
-  for (const service of services) {
+  for (const service of treatmentSettings) {
     const form = document.createElement('form');
-    const label = document.createElement('label');
-    label.textContent = service.name + ' · ' + t('Cleanup minutes');
-    const input = document.createElement('input');
-    input.type = 'number';
-    input.min = '0';
-    input.max = '120';
-    input.step = '1';
-    input.required = true;
-    input.value = service.buffer;
-    label.append(input);
+    form.className = 'treatment-setting' + (service.needsReview ? ' needs-review' : '');
+    const title = document.createElement('h3');
+    title.textContent = service.name;
+    if (service.needsReview) {
+      const flag = document.createElement('span');
+      flag.className = 'planner-badge pending';
+      flag.textContent = t('Needs review');
+      title.append(' ', flag);
+    }
+    const field = (label, input) => { const wrapper = document.createElement('label'); wrapper.textContent = label; wrapper.append(input); return wrapper; };
+    const number = (value, min, max) => {
+      const input = document.createElement('input');
+      Object.assign(input, { type: 'number', min: String(min), max: String(max), step: '5', required: true, value: String(value) });
+      return input;
+    };
+    const duration = number(service.duration, 5, 240);
+    const preparation = number(service.preparation, 0, 120);
+    const method = document.createElement('select');
+    method.append(new Option(t('Direct online booking'), 'online'), new Option(t('WhatsApp request only'), 'whatsapp'));
+    method.value = service.method;
     const save = document.createElement('button');
     save.type = 'submit';
     save.textContent = t('Save');
-    form.append(label, save);
+    form.append(title, field(t('Treatment duration (minutes)'), duration), field(t('Preparation time after treatment (minutes)'), preparation),
+      field(t('Booking method'), method), save);
     form.addEventListener('submit', async event => {
       event.preventDefault();
       save.disabled = true;
-      const message = document.querySelector('#buffer-status');
+      const message = document.querySelector('#treatment-status');
       try {
-        await request('PATCH', { id: service.id, buffer: Number(input.value) }, 'buffers');
-        message.textContent = t('Cleanup time saved for new bookings.');
+        await request('PATCH', { id: service.id, duration: Number(duration.value), preparation: Number(preparation.value), method: method.value }, 'treatments');
+        message.textContent = service.name + ': ' + t('Settings saved. They apply to new appointments; existing appointments keep their reserved time.');
+        await loadTreatments();
         await load();
       } catch (error) {
         message.textContent = error.message;
@@ -374,7 +504,7 @@ async function loadBuffers() {
     container.append(form);
   }
 }
-loadBuffers().catch(error => { document.querySelector('#buffer-status').textContent = error.message; });
+loadTreatments().catch(error => { document.querySelector('#treatment-status').textContent = error.message; });
 load().catch(error => { status.textContent = error.message; });
 
 }

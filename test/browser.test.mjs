@@ -89,8 +89,8 @@ describe('in the browser', { skip: !playwright && 'Playwright is not installed' 
   test('treatment names with special characters are encoded safely', async () => {
     const tab = await page();
     await tab.goto(server.url + '/?lang=en');
-    const card = tab.locator('#services article', { hasText: 'Deep Cleansing & Hydration Facial' });
-    assert.match(messageOf(await card.locator('a.treatment-request').getAttribute('href')), /for Deep Cleansing & Hydration Facial\./);
+    const card = tab.locator('#services article', { hasText: 'Anti-Ageing Facial & Massage' });
+    assert.match(messageOf(await card.locator('a.treatment-request').getAttribute('href')), /for Anti-Ageing Facial & Massage\./);
     for (const href of await tab.locator('a.treatment-request').evaluateAll(links => links.map(link => link.href))) {
       assert.doesNotThrow(() => messageOf(href));
       assert.ok(!/[\s&]/.test(new URL(href).search.slice(6)), 'text parameter is fully encoded');
@@ -118,6 +118,80 @@ describe('in the browser', { skip: !playwright && 'Playwright is not installed' 
       await tab.context().close();
     });
   }
+
+  test('FT-27 and FT-26: online booking on a phone, in every language', async () => {
+    const texts = {
+      nl: { button: 'Online boeken', submit: 'Afspraak boeken', confirmed: 'Je afspraak is bevestigd' },
+      en: { button: 'Book online', submit: 'Book appointment', confirmed: 'Your appointment is confirmed' },
+      uk: { button: 'Забронювати онлайн', submit: 'Забронювати', confirmed: 'Ваш запис підтверджено' },
+    };
+    let phone = 612340000;
+    for (const [language, text] of Object.entries(texts)) {
+      const tab = await page({ ...playwright.devices['iPhone 13'] });
+      await tab.goto(server.url + '/?lang=' + language);
+      await tab.locator('#services article').first().waitFor();
+      // A WhatsApp-only treatment shows the WhatsApp request and no booking form.
+      await tab.selectOption('#request-service', 'treatment-24');
+      assert.equal(await tab.locator('#online-booking').isVisible(), false);
+      assert.equal(await tab.locator('#request-link').isVisible(), true);
+      // A 120-minute treatment is booked online from its card.
+      const card = tab.locator('#services article').filter({ has: tab.locator('button.treatment-book') }).first();
+      assert.equal((await card.locator('button.treatment-book').textContent()).trim(), text.button);
+      await tab.locator('#services article button.treatment-book').nth(0).click();
+      await tab.selectOption('#request-service', 'treatment-2');
+      await tab.waitForFunction(() => document.querySelector('#online-booking select[name=time]').options.length > 0);
+      assert.equal(await tab.locator('#whatsapp-request').isVisible(), false);
+      assert.equal((await tab.locator('#online-booking button').textContent()).trim(), text.submit);
+      await tab.fill('#online-booking input[name=name]', 'Synthetic ' + language);
+      await tab.fill('#online-booking input[name=phone]', '0' + phone++);
+      await tab.click('#online-booking button');
+      await tab.waitForFunction(expected => document.querySelector('#status').textContent.includes(expected), text.confirmed);
+      assert.equal(await tab.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), false, language + ' has no horizontal scrolling');
+      if (screenshots && language === 'nl') await tab.locator('#afspraak').screenshot({ path: screenshots + '/booking-phone.png' });
+      await tab.context().close();
+    }
+  });
+
+  test('planner: preparation time, online bookings, treatment settings and rescheduling', async () => {
+    const tab = await page({ viewport: { width: 1280, height: 900 } });
+    await tab.goto(server.url + '/admin?lang=nl');
+    await tab.fill('input[name=username]', 'olena');
+    await tab.fill('input[name=password]', PASSWORD);
+    await tab.click('#login-form button');
+    await tab.waitForSelector('#calendar .calendar-column');
+    // The online bookings from the previous test are in the calendar with their preparation time.
+    const response = await tab.evaluate(async () => (await fetch('/api/admin/bookings')).json());
+    const online = response.find(booking => booking.source === 'online');
+    await tab.fill('#planning-day', online.day);
+    await tab.dispatchEvent('#planning-day', 'change');
+    await tab.waitForSelector('.calendar-event.source-online');
+    const card = tab.locator('#bookings article', { hasText: online.name });
+    assert.match(await card.locator('.booking-reservation').textContent(), /Behandeling \d\d:\d\d–\d\d:\d\d \(120 min\) · Geen voorbereidingstijd/);
+    assert.match(await card.textContent(), /Online geboekt/);
+    // Treatment settings show the treatments to review and save a change.
+    await tab.click('#treatment-settings-panel summary');
+    assert.equal(await tab.locator('#treatment-review').isVisible(), true);
+    assert.ok(await tab.locator('.treatment-setting.needs-review').count() >= 1);
+    const toReview = await tab.locator('.treatment-setting.needs-review').count();
+    await tab.locator('.treatment-setting.needs-review button').first().click();
+    await tab.waitForFunction(() => document.querySelector('#treatment-status').textContent.includes('opgeslagen'));
+    await tab.waitForFunction(expected => document.querySelectorAll('.treatment-setting.needs-review').length === expected, toReview - 1);
+    // Reschedule the online booking to another free time.
+    await card.locator('.reschedule-booking').click();
+    const form = card.locator('.reschedule-form');
+    await tab.waitForFunction(() => document.querySelector('.reschedule-form select').options.length > 1);
+    const target = await form.locator('select option').evaluateAll((options, current) => options.map(option => option.value).find(value => value !== current), online.time);
+    await form.locator('select').selectOption(target);
+    await form.locator('button[type=submit]').click();
+    await tab.waitForFunction(() => document.querySelector('#status').textContent.includes('Afspraak verzet'));
+    const moved = (await tab.evaluate(async () => (await fetch('/api/admin/bookings')).json())).find(booking => booking.id === online.id);
+    assert.equal(moved.time, target);
+    if (screenshots) {
+      await tab.locator('.calendar-layout').screenshot({ path: screenshots + '/planner-week.png' });
+      await tab.locator('#treatment-settings-panel').screenshot({ path: screenshots + '/treatment-settings.png' });
+    }
+    await tab.context().close();
+  });
 
   test('the photo section shows six photos of Olena in every language', async () => {
     const tab = await page({ viewport: { width: 1280, height: 900 } });

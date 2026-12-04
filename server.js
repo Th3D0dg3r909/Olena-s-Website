@@ -1,6 +1,7 @@
 import { getReviews } from './reviews.js';
 import { createAuth } from './auth.js';
 import { createMaintenance } from './maintenance.js';
+import { createTreatments } from './treatments.js';
 import { createServer } from 'node:http';
 import { randomUUID, createHash } from 'node:crypto';
 import { readFileSync, readdirSync, mkdirSync } from 'node:fs';
@@ -40,15 +41,24 @@ if (!db.prepare('PRAGMA table_info(bookings)').all().some(column => column.name 
 if (!db.prepare('PRAGMA table_info(bookings)').all().some(column => column.name === 'buffer')) {
   db.exec('ALTER TABLE bookings ADD COLUMN buffer INTEGER NOT NULL DEFAULT 0');
 }
-function configuredServices() {
-  const overrides = new Map(db.prepare('SELECT service_id,minutes FROM service_buffers').all().map(row => [row.service_id, row.minutes]));
-  return services.map(service => ({ ...service, buffer: overrides.get(service.id) ?? (service.en.category === 'BROWS & LASHES' ? 5 : 15) }));
+// How an appointment was made: 'online' (website) or 'manual' (entered by Olena). Older rows stay empty.
+if (!db.prepare('PRAGMA table_info(bookings)').all().some(column => column.name === 'source')) {
+  db.exec('ALTER TABLE bookings ADD COLUMN source TEXT');
 }
+// Duration, preparation time ('buffer') and booking method per treatment, adjustable in the planner.
+const treatments = createTreatments({ db, services, databasePath: path });
+for (const service of treatments.needsReview()) {
+  console.warn('Treatment ' + service.id + ' (' + service.duration + ' min) has no approved booking rule yet: WhatsApp request, ' + service.preparation + ' min preparation. Review it in the planner.');
+}
+const configuredServices = () => treatments.all();
 const minutes = time => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
-function slots({ includeBlocked = false, duration = 60, days = 28 } = {}) {
+// Start times every 15 minutes on Tuesday, Thursday and Saturday from 10:00 to 19:00 (Netherlands time). An
+// appointment's reserved period (treatment plus preparation) must end by 21:00 and may not overlap another
+// appointment's reserved period. `excludeId` leaves one appointment out, for rescheduling it.
+function slots({ includeBlocked = false, duration = 60, days = 28, excludeId = null } = {}) {
   const [today, now] = local.format(new Date()).split(' ');
   const date = new Date(today + 'T00:00:00Z');
-  const occupied = db.prepare("SELECT day,time,duration + buffer AS duration FROM bookings WHERE day >= ? AND status != 'declined'").all(today);
+  const occupied = db.prepare("SELECT day,time,duration + buffer AS duration FROM bookings WHERE day >= ? AND status != 'declined' AND id IS NOT ?").all(today, excludeId);
   if (!includeBlocked) {
     occupied.push(...db.prepare('SELECT day,time,60 AS duration FROM blocked_slots WHERE day >= ?').all(today));
   }
@@ -88,7 +98,34 @@ function transaction(action) {
   }
 }
 // Olena adds confirmed appointments herself, up to a year ahead and also in time she blocked.
-const adminSlots = duration => slots({ includeBlocked: true, duration, days: 366 });
+const adminSlots = (duration, excludeId = null) => slots({ includeBlocked: true, duration, days: 366, excludeId });
+// Limits per visitor and phone number stop one person from filling the calendar with fake online bookings.
+const bookingLimits = [{ window: 60 * 60 * 1000, max: 3 }, { window: 24 * 60 * 60 * 1000, max: 6 }];
+const maxUpcomingPerPhone = 2;
+const bookingAttempts = new Map();
+function bookingAllowed(address) {
+  if (address === null) return true;
+  const now = Date.now();
+  const recent = (bookingAttempts.get(address) || []).filter(time => now - time < bookingLimits[1].window);
+  bookingAttempts.set(address, recent);
+  return bookingLimits.every(limit => recent.filter(time => now - time < limit.window).length < limit.max);
+}
+function recordBooking(address) {
+  if (address !== null) bookingAttempts.get(address).push(Date.now());
+}
+setInterval(() => {
+  for (const [address, times] of bookingAttempts) {
+    if (!times.some(time => Date.now() - time < bookingLimits[1].window)) bookingAttempts.delete(address);
+  }
+}, 60 * 60 * 1000).unref();
+function clientDetails(body) {
+  const name = typeof body.name === 'string' ? body.name.trim() : '';
+  const phone = typeof body.phone === 'string' ? body.phone.trim() : '';
+  const phoneDigits = phone.replace(/\D/g, '');
+  const valid = name && name.length <= 100 && !/[<>\u0000-\u001f]/.test(name) && phone.length <= 30 &&
+    /^\+?[0-9 ()\.\-]+$/.test(phone) && phoneDigits.length >= 7 && phoneDigits.length <= 15;
+  return valid ? { name, phone, phoneDigits } : null;
+}
 function clientAddress(req) {
   const socket = (req.socket.remoteAddress || '').replace(/^::ffff:/, '');
   // Behind the host's own web server (LiteSpeed/Passenger connect through a local socket without an address),
@@ -352,58 +389,96 @@ createServer(async (req, res) => {
       }
     }
     if (req.method === 'GET' && route === '/api/options') {
-      // Treatments and the business WhatsApp number; customers request appointments, they do not book them.
+      // Treatments with their booking method and the business WhatsApp number.
       return reply(200, {
-        services: services.map(({ id, category, name, description, price, durationLabel, ...item }) => ({
-          id, price, ...(language === 'nl' ? { category, name, description } : item[language]), durationLabel,
+        services: configuredServices().map(({ id, category, name, description, price, durationLabel, duration, method, ...item }) => ({
+          id, price, ...(language === 'nl' ? { category, name, description } : item[language]), durationLabel, duration, method,
         })),
         whatsapp: whatsappNumber,
       });
     }
-    if (req.method === 'GET' && route === '/api/admin/availability') {
-      const params = new URL(req.url, 'http://localhost').searchParams;
-      const selected = configuredServices().find(item => item.id === params.get('service'));
+    if (req.method === 'GET' && route === '/api/availability') {
+      // Open start times for treatments booked online; WhatsApp-only treatments have none.
+      const selected = configuredServices().find(item => item.id === new URL(req.url, 'http://localhost').searchParams.get('service'));
       if (!selected) return reply(400, { error: 'Ongeldig verzoek.' });
-      return reply(200, adminSlots(selected.duration + selected.buffer).filter(slot => slot.day === params.get('day')).map(slot => slot.time));
+      if (selected.method !== 'online') return reply(400, { error: 'Deze behandeling vraag je aan via WhatsApp.', code: 'whatsapp_only' });
+      return reply(200, { slots: slots({ duration: selected.duration + selected.preparation }) });
     }
-    if (route === '/api/bookings') {
-      // Online booking was replaced by requests via WhatsApp: only Olena confirms and enters appointments.
-      return reply(410, { error: 'Online boeken is vervangen door een afspraakaanvraag via WhatsApp. Olena bevestigt elke afspraak persoonlijk.' });
+    if (req.method === 'GET' && route === '/api/admin/availability') {
+      // Start times for a new appointment of a treatment, or for moving an existing appointment (booking=<id>).
+      const params = new URL(req.url, 'http://localhost').searchParams;
+      let duration;
+      if (params.get('booking')) {
+        const booking = db.prepare("SELECT duration + buffer AS reserved FROM bookings WHERE id = ? AND status != 'declined'").get(params.get('booking'));
+        if (!booking) return reply(404, { error: 'Deze aanvraag is al verwerkt of bestaat niet.' });
+        duration = booking.reserved;
+      } else {
+        const selected = configuredServices().find(item => item.id === params.get('service'));
+        if (!selected) return reply(400, { error: 'Ongeldig verzoek.' });
+        duration = selected.duration + selected.preparation;
+      }
+      return reply(200, adminSlots(duration, params.get('booking')).filter(slot => slot.day === params.get('day')).map(slot => slot.time));
     }
-    if (req.method === 'POST' && route === '/api/admin/bookings') {
+    if (req.method === 'POST' && route === '/api/bookings') {
+      // Direct online booking, only for treatments set to online booking. Confirmed immediately.
       const body = await readBody(req).catch(() => null);
       if (!body) return reply(400, { error: 'Ongeldig verzoek.' });
-      const name = typeof body.name === 'string' ? body.name.trim() : '';
-      const phone = typeof body.phone === 'string' ? body.phone.trim() : '';
-      const phoneDigits = phone.replace(/\D/g, '');
-      if (!name || name.length > 100 || phone.length > 30 || !/^\+?[0-9 ()\.\-]+$/.test(phone) || phoneDigits.length < 7 || phoneDigits.length > 15 ||
-          !services.some(service => service.id === body.service)) return reply(400, { error: 'Controleer je naam, telefoonnummer en behandeling.' });
+      // Hidden field that people never see; automated form fillers often complete it.
+      if (body.website) return reply(400, { error: 'Ongeldig verzoek.' });
+      const selected = configuredServices().find(item => item.id === body.service);
+      if (!selected) return reply(400, { error: 'Controleer je naam, telefoonnummer en behandeling.' });
+      if (selected.method !== 'online') return reply(403, { error: 'Deze behandeling vraag je aan via WhatsApp.', code: 'whatsapp_only' });
+      const client = clientDetails(body);
+      if (!client) return reply(400, { error: 'Controleer je naam, telefoonnummer en behandeling.' });
+      const address = clientAddress(req);
+      if (!bookingAllowed(address)) return reply(429, { error: 'Je hebt al meerdere afspraken geboekt. Bel of stuur Olena een WhatsApp voor een extra afspraak.' });
       const id = randomUUID();
       const saved = transaction(() => {
-        const selected = configuredServices().find(item => item.id === body.service);
-        if (!adminSlots(selected.duration + selected.buffer).some(slot => slot.day === body.day && slot.time === body.time)) return false;
-        db.prepare("INSERT INTO bookings (id,day,time,service,name,email,status,duration,phone,buffer) VALUES (?,?,?,?,?,?,'confirmed',?,?,?)")
-          .run(id, body.day, body.time, body.service, name, '', selected.duration, phone, selected.buffer);
+        const [today] = local.format(new Date()).split(' ');
+        const upcoming = db.prepare("SELECT phone FROM bookings WHERE day >= ? AND status != 'declined'").all(today)
+          .filter(booking => booking.phone.replace(/\D/g, '') === client.phoneDigits).length;
+        if (upcoming >= maxUpcomingPerPhone) return 'phone';
+        if (!slots({ duration: selected.duration + selected.preparation }).some(slot => slot.day === body.day && slot.time === body.time)) return false;
+        db.prepare("INSERT INTO bookings (id,day,time,service,name,email,status,duration,phone,buffer,source) VALUES (?,?,?,?,?,'','confirmed',?,?,?,'online')")
+          .run(id, body.day, body.time, selected.id, client.name, selected.duration, client.phone, selected.preparation);
+        return true;
+      });
+      if (saved === 'phone') return reply(429, { error: 'Met dit telefoonnummer staan al twee afspraken gepland. Bel of stuur Olena een WhatsApp voor een extra afspraak.' });
+      if (!saved) return reply(409, { error: 'Dit tijdslot is niet meer beschikbaar.' });
+      recordBooking(address);
+      return reply(201, { id, status: 'confirmed', day: body.day, time: body.time, duration: selected.duration });
+    }
+    if (req.method === 'POST' && route === '/api/admin/bookings') {
+      // Olena enters an appointment she confirmed, for example after a WhatsApp request.
+      const body = await readBody(req).catch(() => null);
+      if (!body) return reply(400, { error: 'Ongeldig verzoek.' });
+      const client = clientDetails(body);
+      const selected = configuredServices().find(item => item.id === body.service);
+      if (!client || !selected) return reply(400, { error: 'Controleer je naam, telefoonnummer en behandeling.' });
+      const id = randomUUID();
+      const saved = transaction(() => {
+        if (!adminSlots(selected.duration + selected.preparation).some(slot => slot.day === body.day && slot.time === body.time)) return false;
+        db.prepare("INSERT INTO bookings (id,day,time,service,name,email,status,duration,phone,buffer,source) VALUES (?,?,?,?,?,'','confirmed',?,?,?,'manual')")
+          .run(id, body.day, body.time, selected.id, client.name, selected.duration, client.phone, selected.preparation);
         return true;
       });
       if (!saved) return reply(409, { error: 'Dit tijdslot is niet meer beschikbaar.' });
-      return reply(201, { id, status: 'confirmed', day: body.day, time: body.time, duration: services.find(item => item.id === body.service).duration });
+      return reply(201, { id, status: 'confirmed', day: body.day, time: body.time, duration: selected.duration, preparation: selected.preparation });
     }
-    if (route === '/api/admin/buffers' && req.method === 'GET') {
+    if (route === '/api/admin/treatments' && req.method === 'GET') {
       return reply(200, configuredServices().map(service => ({
         id: service.id, name: language === 'nl' ? service.name : service[language].name,
-        duration: service.duration, buffer: service.buffer
+        duration: service.duration, preparation: service.preparation, method: service.method, needsReview: service.needsReview,
       })));
     }
-    if (route === '/api/admin/buffers' && req.method === 'PATCH') {
+    if (route === '/api/admin/treatments' && req.method === 'PATCH') {
+      // New settings apply to new appointments; existing appointments keep their reserved time.
       const body = await readBody(req).catch(() => null);
-      if (!body || !services.some(service => service.id === body.id) ||
-          !Number.isInteger(body.buffer) || body.buffer < 0 || body.buffer > 120) {
-        return reply(400, { error: 'Ongeldig verzoek.' });
-      }
-      db.prepare('INSERT INTO service_buffers VALUES (?,?) ON CONFLICT(service_id) DO UPDATE SET minutes = excluded.minutes')
-        .run(body.id, body.buffer);
-      return reply(200, { buffer: body.buffer });
+      if (!body || typeof body.id !== 'string') return reply(400, { error: 'Ongeldig verzoek.' });
+      const result = treatments.update(body.id, body);
+      if (!result.ok) return reply(400, { error: result.error });
+      const saved = treatments.get(body.id);
+      return reply(200, { id: saved.id, duration: saved.duration, preparation: saved.preparation, method: saved.method });
     }
     if (route === '/api/admin/planning' && req.method === 'GET') {
       const [today] = local.format(new Date()).split(' ');
@@ -434,6 +509,18 @@ createServer(async (req, res) => {
     }
     if (req.method === 'PATCH' && route === '/api/admin/bookings') {
       const body = await readBody(req).catch(() => null);
+      if (body && typeof body.id === 'string' && typeof body.day === 'string' && typeof body.time === 'string' && body.status === undefined) {
+        // Move an appointment; it keeps the treatment and preparation time reserved when it was made.
+        const moved = transaction(() => {
+          const booking = db.prepare("SELECT duration + buffer AS reserved FROM bookings WHERE id = ? AND status != 'declined'").get(body.id);
+          if (!booking) return 'missing';
+          if (!adminSlots(booking.reserved, body.id).some(slot => slot.day === body.day && slot.time === body.time)) return false;
+          db.prepare('UPDATE bookings SET day = ?, time = ? WHERE id = ?').run(body.day, body.time, body.id);
+          return true;
+        });
+        if (moved === 'missing') return reply(404, { error: 'Deze aanvraag is al verwerkt of bestaat niet.' });
+        return moved ? reply(200, { id: body.id, day: body.day, time: body.time }) : reply(409, { error: 'Dit tijdslot is niet meer beschikbaar.' });
+      }
       if (!body || typeof body.id !== 'string' || !['confirmed','declined'].includes(body.status)) return reply(400, { error: 'Ongeldig verzoek.' });
       const result = db.prepare("UPDATE bookings SET status = ? WHERE id = ? AND (status = 'pending' OR (status = 'confirmed' AND ? = 'declined'))").run(body.status, body.id, body.status);
       return result.changes ? reply(200, { status: body.status }) : reply(409, { error: 'Deze aanvraag is al verwerkt of bestaat niet.' });

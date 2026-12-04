@@ -55,9 +55,14 @@
   "Gebruikersnaam of wachtwoord is onjuist.": "Incorrect username or password.",
   "Je sessie is verlopen. Log opnieuw in.": "Your session has expired. Please log in again.",
   "Dit verzoek is geweigerd omdat het niet van deze website komt.": "This request was refused because it did not come from this website.",
-  "Online boeken is vervangen door een afspraakaanvraag via WhatsApp. Olena bevestigt elke afspraak persoonlijk.": "Online booking has been replaced by appointment requests via WhatsApp. Olena confirms every appointment personally.",
   "Onjuiste toegangscode.": "Incorrect access code.",
   "Te veel pogingen. Probeer het over 15 minuten opnieuw.": "Too many attempts. Please try again in 15 minutes.",
   "Er is geen toegangscode ingesteld.": "No access code has been set.",
-  "De website gaat binnenkort open.": "The website opens soon."
+  "De website gaat binnenkort open.": "The website opens soon.",
+  "Deze behandeling vraag je aan via WhatsApp.": "Please request this treatment via WhatsApp.",
+  "Onbekende behandeling.": "Unknown treatment.",
+  "Controleer de behandelduur (5–240 minuten), de voorbereidingstijd (0–120 minuten) en de boekingsmethode.": "Check the treatment duration (5–240 minutes), the preparation time (0–120 minutes) and the booking method.",
+  "Behandeling en voorbereiding passen niet binnen een werkdag.": "The treatment and preparation time do not fit within a working day.",
+  "Je hebt al meerdere afspraken geboekt. Bel of stuur Olena een WhatsApp voor een extra afspraak.": "You have already booked several appointments. Please call Olena or send a WhatsApp message to book another one.",
+  "Met dit telefoonnummer staan al twee afspraken gepland. Bel of stuur Olena een WhatsApp voor een extra afspraak.": "Two appointments are already booked with this phone number. Please call Olena or send a WhatsApp message to book another one."
 }
